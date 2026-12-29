@@ -1850,6 +1850,7 @@ fn impact_rust_scope_macro_arguments_exclude_only_proven_local_values() {
         "pub fn f(comments: u8) { eprintln!(\"{}\", comments); }",
         "pub fn f() { let r#comments = 1; print!(\"{}\", r#comments); }",
         "pub fn f() { let comments = 1; let text = format!(\"{}\", comments); }",
+        "pub fn f() { let comments = \"sample\"; format!(\"{}\", comments.repeat(3)); }",
         "pub fn f() { let comments = 1; dbg!(comments); }",
         "pub fn f() { let comments = 1; println!(\"{}\", /* before */ comments /* after */,); }",
     ] {
@@ -1907,6 +1908,10 @@ fn impact_rust_scope_macro_arguments_exclude_only_proven_local_values() {
 #[test]
 fn impact_rust_scope_macro_arguments_keep_unproven_syntax_and_macro_origins() {
     for (source, extra) in [
+        (
+            "pub fn f() { let comments = \"sample\"; format!(\"{}\", comments.repeat(3)); }",
+            "macro_rules! format { ($s:expr, $v:ident.repeat($n:literal)) => { crate::api::$v() }; }",
+        ),
         ("pub fn f() { println!(\"{}\", comments()); }", ""),
         (
             "pub fn f() { println!(\"{}\", comments); let comments = 1; }",

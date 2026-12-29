@@ -978,8 +978,8 @@ fn is_value_expression_macro_invocation(node: Node<'_>, source: &[u8]) -> bool {
     })
 }
 
-/// 全引数が単独の識別子かリテラルの場合だけ扱う。型引数・パターン・名前付き引数を
-/// token tree のカンマだけで式と誤認しない。入れ子や呼び出しは従来の候補へ残す。
+/// 単独の識別子・リテラルと、識別子をレシーバーにした単純なメソッド呼び出しだけを扱う。
+/// 型引数・パターン・名前付き引数を token tree のカンマだけで式と誤認しない。
 fn is_lone_expression_macro_argument<'tree>(
     node: Node<'tree>,
     source: &[u8],
@@ -1010,13 +1010,15 @@ fn is_lone_expression_macro_argument<'tree>(
     let mut expect_value = true;
     let mut found = false;
     let mut cursor = tokens.walk();
-    for child in tokens.children(&mut cursor) {
-        if matches!(child.kind(), "line_comment" | "block_comment")
-            || child.start_byte() == tokens.start_byte()
-            || child.end_byte() == tokens.end_byte()
-        {
-            continue;
-        }
+    let mut args = tokens
+        .children(&mut cursor)
+        .filter(|child| {
+            !matches!(child.kind(), "line_comment" | "block_comment")
+                && child.start_byte() != tokens.start_byte()
+                && child.end_byte() != tokens.end_byte()
+        })
+        .peekable();
+    while let Some(child) = args.next() {
         if expect_value {
             if child.kind() != "identifier"
                 && !matches!(
@@ -1032,6 +1034,18 @@ fn is_lone_expression_macro_argument<'tree>(
                 return false;
             }
             found |= child.id() == node.id();
+            // receiver.method(...) のうち、束縛を確かめるのは receiver だけ (Issue #1033)。
+            while child.kind() == "identifier" && args.next_if(|t| t.kind() == ".").is_some() {
+                let method = args.next();
+                let params = args.next();
+                if !method.is_some_and(|t| t.kind() == "identifier")
+                    || !params.is_some_and(|t| {
+                        t.kind() == "token_tree" && source.get(t.start_byte()) == Some(&b'(')
+                    })
+                {
+                    return false;
+                }
+            }
         } else if child.kind() != "," && !(is_vec && child.kind() == ";") {
             return false;
         }
@@ -1946,6 +1960,9 @@ mod tests {
             "fn f() { let comments = 1; println!(\"{}\", comments); }",
             "fn f(comments: u8) { dbg!(comments); }",
             "fn f() { let comments = 1; let s = format!(\"{}\", comments); }",
+            "fn f() { let comments = \"sample\"; format!(\"{}\", comments.repeat(3)); }",
+            "fn f(comments: &str) { println!(\"{}\", comments /* c */ .len(),); }",
+            "fn f() { let comments = \"sample\"; format!(\"{}\", comments.repeat(3).trim()); }",
             "fn f() { let comments = 1; vec![comments; 3]; }",
         ] {
             assert_eq!(
@@ -1960,6 +1977,11 @@ mod tests {
             "fn f() { let comments = 1; println!(\"{}\", object.comments); }",
             "fn f() { let comments = 1; println!(\"{}\", crate::api::comments); }",
             "fn f() { let comments = 1; println!(\"{}\", f::<A, comments, B>()); }",
+            "fn f() { let comments = 1; format!(\"{}\", object.comments(3)); }",
+            "fn f() { let comments = 1; format!(\"{}\", comments().len()); }",
+            "fn f() { let comments = 1; format!(\"{}\", label.repeat(comments)); }",
+            "fn f() { let comments = 1; format!(\"{}\", comments.field); }",
+            "fn f() { let comments = 1; custom!(comments.repeat(3)); }",
             "fn f() { let comments = 1; custom!(comments); }",
             "fn f() { let comments = 1; std::println!(\"{}\", comments); }",
         ] {
